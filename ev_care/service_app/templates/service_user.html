@@ -1,0 +1,37 @@
+{% extends "service_base.html" %}
+{% block title %}Register Service User{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+
+            <div class="card shadow p-4">
+                <h3 class="fw-bold text-center mb-4">
+                    ⚙️ Register Service User
+                </h3>
+
+                <form method="post" enctype="multipart/form-data">
+                    {% csrf_token %}
+
+                    <h6 class="fw-bold">User Details</h6>
+                    {{ user_form.as_p }}
+
+                    <hr>
+
+                    <h6 class="fw-bold">Service Center Details</h6>
+                    {{ service_form.as_p }}
+
+                    <div class="text-center mt-4">
+                        <button type="submit" class="btn btn-warning px-5">
+                            Register
+                        </button>
+                    </div>
+                </form>
+
+            </div>
+
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}My Bookings{% endblock %}
+
+{% block content %}
+<h2 class="mb-4">My Bookings</h2>
+
+<div class="row">
+    {% for booking in bookings %}
+    <div class="col-md-6 mb-4">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <h5 class="card-title">{{ booking.station.name }}</h5>
+                <p><strong>Connector:</strong> {{ booking.connector }}</p>
+                <p><strong>Date:</strong> {{ booking.start_time|date:"d M Y" }}</p>
+                <p><strong>Time:</strong> {{ booking.start_time|time:"H:i" }} - {{ booking.end_time|time:"H:i" }}</p>
+                <p><strong>Total Cost:</strong> ₹{{ booking.total_cost }}</p>
+                <p><strong>Status:</strong> 
+                    <span class="badge {% if booking.status == 'confirmed' %}bg-success{% elif booking.status == 'cancelled' %}bg-danger{% else %}bg-warning{% endif %}">
+                        {{ booking.get_status_display }}
+                    </span>
+                </p>
+                
+                {% if booking.status == 'confirmed' %}
+                <a href="{% url 'cancel_booking' booking.id %}" class="btn btn-danger btn-sm" 
+                   onclick="return confirm('Are you sure you want to cancel this booking?')">
+                    Cancel Booking
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% empty %}
+    <div class="col">
+        <p>No bookings found.</p>
+        <!-- Fixed: Changed from 'station_list' to 'station-list' -->
+        <a href="{% url 'station-list' %}" class="btn btn-primary">Book a Station</a>
+    </div>
+    {% endfor %}
+</div>
+
+{% if is_paginated %}
+<nav>
+    <ul class="pagination">
+        {% if page_obj.has_previous %}
+        <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}">Previous</a></li>
+        {% endif %}
+        
+        {% for num in page_obj.paginator.page_range %}
+        <li class="page-item {% if page_obj.number == num %}active{% endif %}">
+            <a class="page-link" href="?page={{ num }}">{{ num }}</a>
+        </li>
+        {% endfor %}
+        
+        {% if page_obj.has_next %}
+        <li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}">Next</a></li>
+        {% endif %}
+    </ul>
+</nav>
+{% endif %}
+{% endblock %}

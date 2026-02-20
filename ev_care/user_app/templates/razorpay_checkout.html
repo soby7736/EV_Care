@@ -1,12 +1,48 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Razorpay Checkout</title>
-    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
-</head>
-<body>
+{% extends "base.html" %}
+{% block content %}
+
+<div class="container min-vh-100 d-flex align-items-center justify-content-center">
+  <div class="col-md-6 col-lg-5">
+
+    <div class="card shadow-lg border-0 rounded-4 p-4">
+      <h3 class="text-center fw-bold mb-3 text-primary">
+        Complete Your Payment
+      </h3>
+
+      <p class="text-center mb-3">
+        Amount: <strong>₹ {{ order.total_amount }}</strong>
+      </p>
+
+      <div class="text-center">
+        <button id="rzp-button" class="btn btn-success btn-lg w-100">
+          Pay Now
+        </button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 
 <script>
+function getCookie(name) {
+    let cookieValue = null;
+    if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                break;
+            }
+        }
+    }
+    return cookieValue;
+}
+
+const csrftoken = getCookie('csrftoken');
+
 var options = {
     "key": "{{ razorpay_key }}",
     "amount": "{{ amount }}",
@@ -14,18 +50,42 @@ var options = {
     "name": "EV Care",
     "description": "Product Purchase",
     "order_id": "{{ order.razorpay_order_id }}",
-    "handler": function (response){
-        window.location.href = "{% url 'razorpay_verify' order.id %}"
-            + "?razorpay_payment_id=" + response.razorpay_payment_id
-            + "&razorpay_signature=" + response.razorpay_signature;
+
+    "handler": function (response) {
+
+        fetch("{% url 'razorpay_verify' order.id %}", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": csrftoken
+            },
+            body: JSON.stringify({
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_signature: response.razorpay_signature
+            })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                window.location.href = data.redirect_url;
+            } else {
+                window.location.href = "{% url 'payment_failed' %}";
+            }
+        });
     },
+
     "theme": {
         "color": "#3399cc"
     }
 };
-var rzp1 = new Razorpay(options);
-rzp1.open();
+
+var rzp = new Razorpay(options);
+
+document.getElementById("rzp-button").onclick = function(e){
+    rzp.open();
+    e.preventDefault();
+};
 </script>
 
-</body>
-</html>
+{% endblock %}

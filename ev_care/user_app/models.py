@@ -3,13 +3,30 @@ from django.conf import settings
 from django.db import models
 from service_app.models import *
 from charging_center.models import *
+from django.core.exceptions import ValidationError,ObjectDoesNotExist
+from decimal import Decimal
+from datetime import datetime
 
 from django.contrib.auth.models import AbstractUser
 
 # Create your models here.
+
 class CustomUser(AbstractUser):
 
     phone = models.CharField(max_length=15)
+
+    USER = 'user'
+    SERVICE_CENTER = 'service_center'
+
+    USER_TYPE_CHOICES = [
+        (USER, 'User'),
+        (SERVICE_CENTER, 'Service Center'),
+    ]
+    user_type = models.CharField(
+        max_length=20,
+        choices=USER_TYPE_CHOICES,
+        default=USER
+    )
 
 
 #  Vechichle Registration
@@ -42,7 +59,7 @@ class EVService(models.Model):
         ('completed', 'Completed'),
     ]
     category = models.CharField(max_length=20,choices=SERVICE_CATEGORY_CHOICES)
-    service_centre = models.ForeignKey(Service_Centre,on_delete=models.CASCADE,related_name='ev_services')
+    service_centre = models.ForeignKey(ServiceCentre,on_delete=models.CASCADE,related_name='ev_services')
     user = models.ForeignKey(CustomUser,on_delete=models.CASCADE)
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20,choices=STATUS_CHOICES,default='pending')
@@ -75,7 +92,6 @@ class ServicePayment(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-
 class ProductOrder(models.Model):
     PAYMENT_STATUS = (
         ('pending', 'Pending'),
@@ -85,7 +101,7 @@ class ProductOrder(models.Model):
 
     user = models.ForeignKey(CustomUser, on_delete=models.CASCADE)
     product = models.ForeignKey(Products, on_delete=models.CASCADE)
-    service_centre = models.ForeignKey(Service_Centre, on_delete=models.CASCADE, null=True, blank=True)
+    service_centre = models.ForeignKey(ServiceCentre, on_delete=models.CASCADE, null=True, blank=True)
 
     ORDER_STATUS_CHOICES = (
         ('pending', 'Pending'), 
@@ -114,13 +130,70 @@ class ProductOrder(models.Model):
         self.total_amount = self.price * self.quantity
         super().save(*args, **kwargs)
 
-class SlotBooking(models.Model):
-    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE)
-    slot = models.OneToOneField(ChargingSlot, on_delete=models.CASCADE)
-    booked_at = models.DateTimeField(default=timezone.now)
-    payment_status = models.BooleanField(default=False)
+
+class Booking(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('confirmed', 'Confirmed'),
+        ('cancelled', 'Cancelled'),
+        ('completed', 'Completed'),
+    ]
     
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='bookings')
+    station = models.ForeignKey(ChargingStations, on_delete=models.CASCADE, related_name='bookings')
+    connector = models.ForeignKey(Connector, on_delete=models.SET_NULL, null=True)
+    
+    start_time = models.DateTimeField()
+    end_time = models.DateTimeField()
+    
+    total_cost = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-start_time']
+        # Prevent overlapping bookings for the same station and connector
+        indexes = [
+            models.Index(fields=['station', 'start_time', 'end_time']),
+        ]
+    
+    def __str__(self):
+        station_name = self.station.name if self.station_id else "No Station"
+        return f"{self.user} - {station_name}"
 
-  
+    
+    def clean(self):
+        if self.start_time >= self.end_time:
+            raise ValidationError('End time must be after start time')
+    
+        if self.start_time < timezone.now():
+            raise ValidationError('Start time cannot be in the past')
+    
+        # Only check overlap if station and connector exist
+        if self.station_id and self.connector_id:
+            overlapping = Booking.objects.filter(
+                station_id=self.station_id,
+                connector_id=self.connector_id,
+                status__in=['pending', 'confirmed'],
+                start_time__lt=self.end_time,
+                end_time__gt=self.start_time
+            )
+    
+            if self.pk:
+                overlapping = overlapping.exclude(pk=self.pk)
+    
+            if overlapping.exists():
+                raise ValidationError('This time slot is already booked')
 
+    def save(self, *args, **kwargs):
+        if self.station_id and self.start_time and self.end_time:
+            duration = self.end_time - self.start_time
+            hours = Decimal(duration.total_seconds()) / Decimal('3600')
 
+            self.total_cost = (
+                self.station.rate_per_slot * hours
+            ).quantize(Decimal('0.01'))
+
+        super().save(*args, **kwargs)

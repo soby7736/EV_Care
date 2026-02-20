@@ -1,0 +1,265 @@
+{% extends "base.html" %}
+{% block title %}Book Charging Slot{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <nav aria-label="breadcrumb">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{% url 'station-list' %}">Charging Stations</a></li>
+            <li class="breadcrumb-item active" aria-current="page">Book Slot</li>
+        </ol>
+    </nav>
+
+    <div class="row">
+        <!-- Station Details -->
+        <div class="col-md-4 mb-4">
+            <div class="card shadow-sm">
+                {% if station.image %}
+                <img src="{{ station.image.url }}" class="card-img-top" alt="{{ station.name }}">
+                {% endif %}
+                <div class="card-body">
+                    <h5 class="card-title">{{ station.name }}</h5>
+                    <p><strong>Address:</strong> {{ station.address }}</p>
+                    <p><strong>Working Hours:</strong> {{ station.working_hours }}</p>
+                    <p><strong>Rate:</strong> ₹{{ station.rate_per_slot }}/hour</p>
+                    <p><strong>Location:</strong>
+                        <a href="{{ station.location }}" target="_blank">View on Map</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Booking Form -->
+        <div class="col-md-8">
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h5 class="mb-0">Book a Charging Slot</h5>
+                </div>
+                <div class="card-body">
+                    {% if messages %}
+                        {% for message in messages %}
+                            <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+                                {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+
+                    <form method="post" id="bookingForm" action="{% url 'create_booking' station.id %}">
+                        {% csrf_token %}
+                        
+                        <div class="mb-3">
+                            <label for="{{ form.connector.id_for_label }}" class="form-label">Select Connector Type *</label>
+                            {{ form.connector }}
+                            {% if form.connector.errors %}
+                                <div class="text-danger">{{ form.connector.errors }}</div>
+                            {% endif %}
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="{{ form.start_time.id_for_label }}" class="form-label">Start Time *</label>
+                                <input type="datetime-local" 
+                                       name="{{ form.start_time.name }}" 
+                                       id="{{ form.start_time.id_for_label }}"
+                                       class="form-control"
+                                       required>
+                                {% if form.start_time.errors %}
+                                    <div class="text-danger">{{ form.start_time.errors }}</div>
+                                {% endif %}
+                                <small class="text-muted">Select date and time</small>
+                            </div>
+
+                            <div class="col-md-6 mb-3">
+                                <label for="{{ form.end_time.id_for_label }}" class="form-label">End Time *</label>
+                                <input type="datetime-local" 
+                                       name="{{ form.end_time.name }}" 
+                                       id="{{ form.end_time.id_for_label }}"
+                                       class="form-control"
+                                       required>
+                                {% if form.end_time.errors %}
+                                    <div class="text-danger">{{ form.end_time.errors }}</div>
+                                {% endif %}
+                                <small class="text-muted">Select date and time</small>
+                            </div>
+                        </div>
+
+                        <!-- Availability and Cost Preview -->
+                        <div id="availabilityMessage" class="mb-3"></div>
+                        
+                        <div id="costPreview" class="alert alert-info" style="display: none;">
+                            <strong>Estimated Cost:</strong> ₹<span id="estimatedCost">0.00</span>
+                        </div>
+
+                        {% if form.non_field_errors %}
+                            <div class="alert alert-danger">
+                                {{ form.non_field_errors }}
+                            </div>
+                        {% endif %}
+
+                        <div class="d-grid gap-2">
+                            <button type="submit" class="btn btn-primary" id="submitBtn">
+                                Confirm Booking
+                            </button>
+                            <a href="{% url 'station-list' %}" class="btn btn-outline-secondary">Cancel</a>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Station data as data attributes -->
+<div id="station-data" 
+     data-station-id="{{ station.id }}"
+     data-station-rate="{{ station.rate_per_slot }}"
+     data-csrf-token="{{ csrf_token }}"
+     data-check-url="{% url 'check_availability' %}"
+     style="display: none;"></div>
+
+<script>
+// Wait for DOM to be fully loaded
+document.addEventListener('DOMContentLoaded', function() {
+    // Get station data from hidden div
+    const stationData = document.getElementById('station-data');
+    const stationId = stationData.dataset.stationId;
+    const stationRate = parseFloat(stationData.dataset.stationRate);
+    const csrfToken = stationData.dataset.csrfToken;
+    const checkUrl = stationData.dataset.checkUrl;
+    
+    // Get form elements
+    const connectorSelect = document.getElementById('{{ form.connector.id_for_label }}');
+    const startTime = document.getElementById('{{ form.start_time.id_for_label }}');
+    const endTime = document.getElementById('{{ form.end_time.id_for_label }}');
+    const availabilityMessage = document.getElementById('availabilityMessage');
+    const costPreview = document.getElementById('costPreview');
+    const estimatedCost = document.getElementById('estimatedCost');
+    const submitBtn = document.getElementById('submitBtn');
+    const bookingForm = document.getElementById('bookingForm');
+    
+    let isAvailable = false;
+    
+    // Set minimum datetime for start time (now)
+    const now = new Date();
+    now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    const nowStr = now.toISOString().slice(0, 16);
+    startTime.min = nowStr;
+    
+    // Update end time minimum when start time changes
+    function updateEndTimeMin() {
+        if (startTime.value) {
+            const start = new Date(startTime.value);
+            const minEnd = new Date(start.getTime() + 30 * 60000); // Add 30 minutes
+            const minEndStr = minEnd.toISOString().slice(0, 16);
+            endTime.min = minEndStr;
+            
+            // If current end time is less than min end time, update it
+            if (endTime.value && new Date(endTime.value) < minEnd) {
+                endTime.value = minEndStr;
+            }
+        }
+    }
+    
+    // Check availability function
+    function checkAvailability() {
+        if (connectorSelect.value && startTime.value && endTime.value) {
+            // Create URLSearchParams for proper form data encoding
+            const params = new URLSearchParams();
+            params.append('station_id', stationId);
+            params.append('connector_id', connectorSelect.value);
+            params.append('start_time', startTime.value);
+            params.append('end_time', endTime.value);
+            
+            // Show loading message
+            availabilityMessage.innerHTML = '<div class="alert alert-info">Checking availability...</div>';
+            
+            fetch(checkUrl, {
+                method: 'POST',
+                body: params,
+                headers: {
+                    'X-CSRFToken': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                }
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Network response was not ok');
+                }
+                return response.json();
+            })
+            .then(data => {
+                if (data.error) {
+                    availabilityMessage.innerHTML = '<div class="alert alert-warning">' + data.error + '</div>';
+                    submitBtn.disabled = true;
+                    return;
+                }
+                
+                isAvailable = data.available;
+                
+                if (data.available) {
+                    availabilityMessage.innerHTML = '<div class="alert alert-success">✓ Slot is available!</div>';
+                    
+                    // Calculate and display cost
+                    const start = new Date(startTime.value);
+                    const end = new Date(endTime.value);
+                    const hours = (end - start) / (1000 * 60 * 60);
+                    const cost = (hours * stationRate).toFixed(2);
+                    
+                    estimatedCost.textContent = cost;
+                    costPreview.style.display = 'block';
+                    submitBtn.disabled = false;
+                } else {
+                    availabilityMessage.innerHTML = '<div class="alert alert-danger">✗ This time slot is already booked for the selected connector</div>';
+                    costPreview.style.display = 'none';
+                    submitBtn.disabled = true;
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                availabilityMessage.innerHTML = '<div class="alert alert-warning">Unable to check availability. Please try again.</div>';
+                submitBtn.disabled = true;
+            });
+        } else {
+            availabilityMessage.innerHTML = '';
+            costPreview.style.display = 'none';
+            submitBtn.disabled = true;
+        }
+    }
+    
+    // Event listeners
+    startTime.addEventListener('change', function() {
+        updateEndTimeMin();
+        checkAvailability();
+    });
+    
+    endTime.addEventListener('change', checkAvailability);
+    connectorSelect.addEventListener('change', checkAvailability);
+    
+    // Initial check if all fields are pre-filled
+    if (connectorSelect.value && startTime.value && endTime.value) {
+        checkAvailability();
+    }
+    
+    // Form submit handler
+    bookingForm.addEventListener('submit', function(e) {
+        console.log('Form submitted');
+        console.log('Connector:', connectorSelect.value);
+        console.log('Start Time:', startTime.value);
+        console.log('End Time:', endTime.value);
+        console.log('Is Available:', isAvailable);
+        
+        if (!isAvailable) {
+            e.preventDefault();
+            alert('Please select an available time slot before submitting.');
+            return;
+        }
+        
+        // Disable submit button to prevent double submission
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Processing...';
+    });
+});
+</script>
+{% endblock %}

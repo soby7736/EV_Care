@@ -18,8 +18,14 @@ from django.db import transaction
 import time
 from django.core.mail import send_mail
 from django.conf import settings
-from django.views.decorators.csrf import csrf_exempt
+
+import json
+from django.http import JsonResponse
+from django.views.decorators.http import require_POST
+from django.views.decorators.csrf import csrf_protect,csrf_exempt
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
+
 
 
 # Create your views here.
@@ -37,21 +43,27 @@ class UserRegistration(CreateView):
         return redirect("signin")
 
 class SigninView(View):
-    
+
     def get(self, request):
         return render(request, "signin.html")
-    
-    def post(self, request):
 
+    def post(self, request):
         username = request.POST.get("username")
         password = request.POST.get("password")
 
         user = authenticate(request, username=username, password=password)
 
-        if user:
-            login(request, user)  
-            print("success")
+        if user is None:
+            messages.error(request, "Invalid username or password")
+            return redirect("signin")
+
+        login(request, user)
+
+        if user.user_type == "user":
             return redirect("home")
+
+        elif user.user_type == "service_center":
+            return redirect("servicelist")
 
         return redirect("signin")
 
@@ -204,7 +216,7 @@ class VehicleDeleteView(LoginRequiredMixin,DeleteView):
     
 class UserServiceListView(LoginRequiredMixin,ListView):
     login_url="signin"
-    model = Service_Centre
+    model = ServiceCentre
     template_name = "userservicelist.html"
     context_object_name='vehicle'
     
@@ -343,6 +355,7 @@ class ServicePaymentView(LoginRequiredMixin, View):
         service.save()
 
         return redirect("home") 
+
 class BuyProductView(LoginRequiredMixin, CreateView):
     login_url = 'signin'
     model = ProductOrder
@@ -367,7 +380,7 @@ class BuyProductView(LoginRequiredMixin, CreateView):
                             'userproductlist',
             kwargs={'service_centre_id': self.product.service_centre.id}
                 )
-)
+        )
 
         # Save order
         form.instance.user = self.request.user
@@ -403,61 +416,96 @@ class BuyProductView(LoginRequiredMixin, CreateView):
             'razorpay_checkout',
             kwargs={'order_id': self.object.id}
         )
-
+@login_required
 def razorpay_checkout(request, order_id):
-    order = get_object_or_404(ProductOrder, id=order_id)
+    order = get_object_or_404(
+        ProductOrder,
+        id=order_id,
+        user=request.user
+    )
 
     context = {
         'order': order,
         'razorpay_key': settings.RAZORPAY_KEY_ID,
         'amount': int(order.total_amount * 100),
     }
+
     return render(request, 'razorpay_checkout.html', context)
 
-@csrf_exempt
+@require_POST
+@csrf_protect
+@login_required
 def razorpay_verify(request, order_id):
-    order = get_object_or_404(ProductOrder, id=order_id)
 
-    order.razorpay_payment_id = request.GET.get('razorpay_payment_id')
-    order.razorpay_signature = request.GET.get('razorpay_signature')
-
-    client = razorpay.Client(
-        auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+    order = get_object_or_404(
+        ProductOrder,
+        id=order_id,
+        user=request.user
     )
 
+    if order.payment_status == 'paid':
+        return JsonResponse({
+            "status": "success",
+            "redirect_url": reverse('order_success', kwargs={'order_id': order.id})
+        })
+
     try:
+        data = json.loads(request.body)
+
+        razorpay_payment_id = data.get('razorpay_payment_id')
+        razorpay_order_id = data.get('razorpay_order_id')
+        razorpay_signature = data.get('razorpay_signature')
+
+        if razorpay_order_id != order.razorpay_order_id:
+            order.payment_status = 'failed'
+            order.save(update_fields=['payment_status'])
+            return JsonResponse({"status": "failed"})
+
+        client = razorpay.Client(
+            auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+        )
+
         client.utility.verify_payment_signature({
-            'razorpay_order_id': order.razorpay_order_id,
-            'razorpay_payment_id': order.razorpay_payment_id,
-            'razorpay_signature': order.razorpay_signature
+            'razorpay_order_id': razorpay_order_id,
+            'razorpay_payment_id': razorpay_payment_id,
+            'razorpay_signature': razorpay_signature
         })
 
         with transaction.atomic():
-            product = order.product
+
+            product = Products.objects.select_for_update().get(
+                id=order.product_id
+            )
 
             if product.quantity < order.quantity:
                 order.payment_status = 'failed'
                 order.save(update_fields=['payment_status'])
-                return redirect('payment_failed')
+                return JsonResponse({"status": "failed"})
 
-            #Reduce stock
             product.quantity -= order.quantity
             product.save(update_fields=['quantity'])
 
-            #Update order
             order.payment_status = 'paid'
+            order.razorpay_payment_id = razorpay_payment_id
+            order.razorpay_signature = razorpay_signature
             order.save(update_fields=[
                 'payment_status',
                 'razorpay_payment_id',
                 'razorpay_signature'
             ])
 
-        return redirect('order_success', order_id=order.id)
+        return JsonResponse({
+            "status": "success",
+            "redirect_url": reverse('order_success', kwargs={'order_id': order.id})
+        })
+
 
     except Exception as e:
-        order.payment_status = 'failed'
-        order.save(update_fields=['payment_status'])
-        return redirect('payment_failed')
+        import traceback
+        print("VERIFY ERROR:", str(e))
+        traceback.print_exc()
+        return JsonResponse({"status": "failed"})
+
     
 def payment_failed(request):
     return render(request, 'payment_failed.html')
@@ -466,6 +514,7 @@ def payment_failed(request):
 def order_success(request, order_id):
     order = get_object_or_404(ProductOrder, id=order_id)
     return render(request, 'order_success.html', {'order': order})
+
 
 class BuyedProductList(LoginRequiredMixin,ListView):
     login_url = 'signin'
@@ -477,71 +526,182 @@ class BuyedProductList(LoginRequiredMixin,ListView):
         return ProductOrder.objects.filter(user=self.request.user).order_by('-created_at')
     
 
-class ListStations(LoginRequiredMixin, ListView):
+
+class ChargingStationListView(ListView):
     model = ChargingStations
-    template_name = 'list_stations.html'
-    context_object_name = 'stations'
-    login_url = 'signin'
+    template_name = "station_list.html"
+    context_object_name = "stations"
 
-class StationSlotsView(DetailView):
-    model = ChargingStations
-    template_name = 'station_slots.html'
-    context_object_name = 'station'
+    def get_queryset(self):
+        return ChargingStations.objects.filter(is_approved=True)
+    
+class CreateBookingView(LoginRequiredMixin, CreateView):
+    model = Booking
+    form_class = BookingForm
+    template_name = 'create_booking.html'
+    
+    def dispatch(self, request, *args, **kwargs):
+        self.station = get_object_or_404(ChargingStations, id=self.kwargs.get('station_id'), is_approved=True)
+        return super().dispatch(request, *args, **kwargs)
+    
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        kwargs['station'] = self.station
+        return kwargs
+    
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['station'] = self.station
+        return context
+    
+    def get_success_url(self):
+        return reverse_lazy('my_bookings')
+    
+    def form_valid(self, form):
+        form.instance.user = self.request.user
+        form.instance.station = self.station 
+        form.instance.status = 'confirmed'
 
-def release_expired_slot(slot):
-    booking = SlotBooking.objects.filter(slot=slot).first()
-    if booking:
-        if timezone.now() > booking.booked_at + timedelta(hours=1):
-            slot.is_booked = False
-            slot.save()
-            booking.delete()
+        duration = form.instance.end_time - form.instance.start_time
+        hours = Decimal(duration.total_seconds()) / Decimal('3600')
+
+        form.instance.total_cost = (
+        self.station.rate_per_slot * hours
+        ).quantize(Decimal('0.01'))
+
+        messages.success(
+            self.request,
+            f'Booking confirmed for {self.station.name}!'
+        )
+
+        return super().form_valid(form)
+
+
+    def form_invalid(self, form):
+        messages.error(self.request, 'Please correct the errors below.')
+        
+        # Add debug print
+        print("Form is invalid")
+        print(form.errors)
+        
+        return super().form_invalid(form)
+
+class MyBookingsView(LoginRequiredMixin, ListView):
+    model = Booking
+    template_name = 'my_bookings.html'
+    context_object_name = 'bookings'
+    paginate_by = 10
+    
+    def get_queryset(self):
+        return Booking.objects.filter(user=self.request.user).order_by('-start_time')
 
 @login_required
-def book_slot(request, slot_id):
-    slot = get_object_or_404(ChargingSlot, id=slot_id)
-
-    release_expired_slot(slot)
-
-    if slot.is_booked:
-        messages.error(request, "Slot already booked!")
-        return redirect(request.META.get('HTTP_REFERER'))
-
-    slot.is_booked = True
-    slot.save()
-
-    SlotBooking.objects.create(
-        user=request.user,
-        slot=slot,
-        payment_status=False
-    )
-
-    messages.success(request, "Slot booked! Proceed to payment.")
-    return redirect('payment', slot.id)
-
-@login_required
-def cancel_slot(request, slot_id):
-    slot = get_object_or_404(ChargingSlot, id=slot_id)
-
-    booking = get_object_or_404(
-        SlotBooking,
-        slot=slot,
-        user=request.user
-    )
-
-    slot.is_booked = False
-    slot.save()
-    booking.delete()
-
-    return redirect('station_slots', pk=slot.station.id)
-
-@login_required
-def payment(request, slot_id):
-    booking = get_object_or_404(SlotBooking, slot_id=slot_id, user=request.user)
-
-    if request.method == "POST":
-        booking.payment_status = True
+def cancel_booking(request, booking_id):
+    booking = get_object_or_404(Booking, id=booking_id, user=request.user)
+    
+    if booking.status in ['pending', 'confirmed']:
+        booking.status = 'cancelled'
         booking.save()
-        messages.success(request, "Payment successful!")
-        return redirect('u_station_li')
+        messages.success(request, 'Booking cancelled successfully!')
+    else:
+        messages.error(request, 'This booking cannot be cancelled.')
+    
+    return redirect('my_bookings')
 
-    return render(request, 'slot_payment.html', {'booking': booking})
+@login_required
+def check_availability(request, station_id):
+    station = get_object_or_404(ChargingStations, id=station_id, is_approved=True)
+    
+    if request.method == 'POST':
+        start_time = request.POST.get('start_time')
+        end_time = request.POST.get('end_time')
+        connector_id = request.POST.get('connector')
+        
+        # Convert string to datetime
+        start_time = timezone.datetime.fromisoformat(start_time)
+        end_time = timezone.datetime.fromisoformat(end_time)
+        
+        # Check availability
+        overlapping = Booking.objects.filter(
+            station=station,
+            connector_id=connector_id,
+            status__in=['pending', 'confirmed'],
+            start_time__lt=end_time,
+            end_time__gt=start_time
+        )
+        
+        is_available = not overlapping.exists()
+        
+        return JsonResponse({
+            'available': is_available,
+            'message': 'Slot is available!' if is_available else 'Slot is already booked for this time.'
+        })
+    
+    return render(request, 'check_availability.html', {'station': station})
+
+@csrf_exempt
+def check_availability(request):
+    if request.method == 'POST':
+        try:
+            # Get data from POST request
+            station_id = request.POST.get('station_id')
+            connector_id = request.POST.get('connector_id')
+            start_time = request.POST.get('start_time')
+            end_time = request.POST.get('end_time')
+            
+            # Check if all required fields are present
+            if not all([station_id, connector_id, start_time, end_time]):
+                return JsonResponse({
+                    'error': 'Missing required fields'
+                }, status=400)
+            
+            # Convert string to datetime
+            start_time = timezone.datetime.fromisoformat(start_time)
+            end_time = timezone.datetime.fromisoformat(end_time)
+            
+            # Make them timezone-aware
+            start_time = timezone.make_aware(start_time) if timezone.is_naive(start_time) else start_time
+            end_time = timezone.make_aware(end_time) if timezone.is_naive(end_time) else end_time
+            
+            # Check for overlapping bookings
+            overlapping = Booking.objects.filter(
+                station_id=station_id,
+                connector_id=connector_id,
+                status__in=['pending', 'confirmed'],
+                start_time__lt=end_time,
+                end_time__gt=start_time
+            )
+            
+            is_available = not overlapping.exists()
+            
+            return JsonResponse({
+                'available': is_available,
+                'message': 'Slot is available!' if is_available else 'This time slot is already booked'
+            })
+            
+        except ValueError as e:
+            return JsonResponse({
+                'error': f'Invalid datetime format: {str(e)}'
+            }, status=400)
+        except Exception as e:
+            return JsonResponse({
+                'error': str(e)
+            }, status=500)
+    
+    return JsonResponse({'error': 'Invalid request method'}, status=400)
+
+
+@login_required
+def get_connectors(request):
+    station_id = request.GET.get('station_id')
+    connectors = Connector.objects.filter(chargingstations__id=station_id).distinct()
+    data = {
+        'connectors': [{'id': c.id, 'name': c.name} for c in connectors]
+    }
+    return JsonResponse(data)
+
+@login_required
+def get_station_rate(request, station_id):
+    station = get_object_or_404(ChargingStations, id=station_id)
+    return JsonResponse({'rate': float(station.rate_per_slot)})

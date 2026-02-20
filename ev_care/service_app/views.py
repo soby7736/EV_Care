@@ -2,6 +2,7 @@ from django.shortcuts import render,redirect,get_object_or_404
 from django.urls import reverse_lazy,reverse
 from decimal import Decimal, InvalidOperation
 from django.views.generic import CreateView,ListView,UpdateView,DeleteView,View
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from service_app.forms import *
 from service_app.models import *
@@ -13,87 +14,151 @@ from django.conf import settings
 
 # Create your views here.
 
-class ServicecenterView(CreateView):
-    model = Service_Centre
-    form_class = ServiceCenterForm
-    template_name = "service_add.html"
-    success_url = reverse_lazy("servicelist")
-
-
-class ServiceListView(ListView):
-    model = Service_Centre
-    template_name = "servicelist.html"
-    context_object_name='vehicle'
+class ServiceCenterRegisterView(View):
     
-class ServicecenterUpdate(UpdateView):
-    model = Service_Centre
+    def get(self, request):
+        user_form = ServiceCenterRegistrationForm()
+        service_form = ServiceCenterForm()
+
+        return render(request,"service_user.html",
+            {
+                "user_form": user_form,
+                "service_form": service_form
+            })
+
+    def post(self, request):
+        user_form = ServiceCenterRegistrationForm(request.POST)
+        service_form = ServiceCenterForm(request.POST, request.FILES)
+
+        if user_form.is_valid() and service_form.is_valid():
+            user = user_form.save()
+
+            service = service_form.save(commit=False)
+            service.user = user
+            service.save()
+
+            return redirect("signin")
+
+        return render( request, "service_user.html",
+            {
+                "user_form": user_form,
+                "service_form": service_form
+            }
+        )
+
+
+class ServiceListView(LoginRequiredMixin, ListView):
+    model = ServiceCentre
+    template_name = "servicelist.html"
+    context_object_name = "services"
+
+    def get_queryset(self):
+        return ServiceCentre.objects.filter(user=self.request.user)
+    
+class ServicecenterUpdate(LoginRequiredMixin, UpdateView):
+    model = ServiceCentre
     form_class = ServiceCenterForm
     template_name = 'serviceupdate.html'
     success_url = reverse_lazy("servicelist")
 
+    def get_object(self):
+        return self.request.user.service_centre
+
 class ServicecenterDelete(DeleteView):
-    model = Service_Centre
+    model = ServiceCentre
     template_name = 'delete.html'
     success_url = reverse_lazy("Servicelist")
 
-class CreateProduct(CreateView):
+class CreateProduct(LoginRequiredMixin, CreateView):
     model = Products
-    form_class = CreateProduct
+    form_class = ProductForm
     template_name = 'productadd.html'
-    success_url = reverse_lazy("productlist")
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.service_centre.id != kwargs['service_centre_id']:
+            return redirect('servicelist')
+        return super().dispatch(request, *args, **kwargs)
+
     def form_valid(self, form):
         form.instance.service_centre_id = self.kwargs['service_centre_id']
         return super().form_valid(form)
-    def get_success_url(self):
-        # Dynamically pass service_centre_id to the product list
-        return reverse('productlist', kwargs={
-            'service_centre_id': self.kwargs['service_centre_id']
-        })
-    
-class ListProductView(ListView):
-    model = Products
-    template_name = 'productlist.html'
-    context_object_name = 'products'
-
-    def get_queryset(self):
-        return Products.objects.filter(service_centre_id=self.kwargs['service_centre_id'])
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['service_centre_id'] = self.kwargs['service_centre_id']
         return context
-    
-class UpdateProduct(UpdateView):
-    model = Products
-    fields = ['name', 'description', 'price', 'quantity', 'image']  # form fields
-    template_name = 'productupdate.html'
 
     def get_success_url(self):
-        return reverse('productlist', kwargs={
-            'service_centre_id': self.object.service_centre_id
-        })
-    
-class DeleteProduct(DeleteView):
+        return reverse(
+            'productlist',
+            kwargs={'service_centre_id': self.kwargs['service_centre_id']}
+        )
+
+class ListProductView(LoginRequiredMixin, ListView):
+    model = Products
+    template_name = 'productlist.html'
+    context_object_name = 'products'
+
+    def get_queryset(self):
+        return Products.objects.filter(
+            service_centre_id=self.kwargs['service_centre_id']
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['service_centre_id'] = self.kwargs['service_centre_id']
+        return context
+
+class UpdateProduct(LoginRequiredMixin, UpdateView):
+    model = Products
+    form_class = ProductForm
+    template_name = 'productupdate.html'
+
+    def get_queryset(self):
+        return Products.objects.filter(
+            service_centre=self.request.user.service_centre
+        )
+
+    def get_success_url(self):
+        return reverse(
+            'productlist',
+            kwargs={'service_centre_id': self.object.service_centre_id}
+        )
+
+class DeleteProduct(LoginRequiredMixin, DeleteView):
     model = Products
     template_name = 'productdelete.html'
 
+    def get_queryset(self):
+        return Products.objects.filter(
+            service_centre=self.request.user.service_centre
+        )
+
     def get_success_url(self):
-        return reverse('productlist', kwargs={
-            'service_centre_id': self.object.service_centre_id
-        })
+        return reverse(
+            'productlist',
+            kwargs={'service_centre_id': self.object.service_centre_id}
+        )
     
-class ServiceRquestInCenter(ListView):
+class ServiceRquestInCenter(LoginRequiredMixin, ListView):
     model = EVService
     template_name = "servicelist_center.html"
     context_object_name = "servicerq"
+
     def get_queryset(self):
-        return EVService.objects.filter(service_centre_id=self.kwargs['service_centre_id'])
+        return EVService.objects.filter(
+            service_centre=self.request.user.service_centre
+        )
     
 
-class ServiceCenterInlineUpdate(View):
+class ServiceCenterInlineUpdate(LoginRequiredMixin, View):
     
     def post(self, request, pk):
-        service = get_object_or_404(EVService, pk=pk)
+        service = get_object_or_404(
+            EVService,
+            pk=pk,
+            service_centre=request.user.service_centre
+        )
 
         # Lock completed services
         if service.status == "completed":
@@ -126,14 +191,16 @@ class ServiceCenterInlineUpdate(View):
             "ServiceRquestInCenter",
             service_centre_id=service.service_centre.id
         )
-    
-class BuyedProductseviceList(ListView):
+class BuyedProductseviceList(LoginRequiredMixin, ListView):
     model = ProductOrder
     template_name = 'service_buy_product_list.html'
     context_object_name = 'buyproduct'
 
     def get_queryset(self):
-        return ProductOrder.objects.filter(service_centre_id=self.kwargs['service_centre_id']).order_by("-created_at")
+        return ProductOrder.objects.filter(
+            service_centre=self.request.user.service_centre
+        ).order_by("-created_at")
+
     
 @login_required
 def send_order_otp(request, order_id):

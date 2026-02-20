@@ -42,13 +42,13 @@
                 <ul class="navbar-nav ms-auto">
                     {% if user.is_authenticated %}
                     <li class="nav-item"><a class="nav-link" href="{% url 'listv' %}">Vehicle</a></li>
-                    <li class="nav-item"><a class="nav-link" href="{% url 'userservicelist' %}">Service Centers</a></li>
-                    <li class="nav-item"><a class="nav-link" href="{% url 'servicerequest' %}">My Services</a></li>
                     <li class="nav-item"><a class="nav-link" href="{% url 'my_orders' %}">My Orders</a></li>
                     <li class="nav-item"><a class="nav-link text-danger" href="{% url 'logout' %}">Logout</a></li>
                     {% else %}
                     <li class="nav-item"><a class="nav-link" href="{% url 'signup' %}">Signup</a></li>
                     <li class="nav-item"><a class="nav-link" href="{% url 'signin' %}">Signin</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{% url 'register_service_user' %}">Service Center</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{% url 'add-station' %}">Charge Station</a></li>
                     {% endif %}
                 </ul>
             </div>

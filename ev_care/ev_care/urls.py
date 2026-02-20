@@ -25,6 +25,7 @@ from django.conf import settings
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('signup/',UserRegistration.as_view(),name='signup'),
+    path("service/register/",ServiceCenterRegisterView.as_view(),name="register_service_user"),
     path('signin/',SigninView.as_view(),name='signin'),
     path('logout/',LogoutView.as_view(),name='logout'),
     path('forgot-password/', PasswordForgotView.as_view(), name='forgot-password'),
@@ -37,10 +38,9 @@ urlpatterns = [
     path('deletev/<int:pk>',VehicleDeleteView.as_view(),name='deletev'),
     path('',BaseView.as_view(),name='home'),
 
-    path('services/',ServicecenterView.as_view(),name='serviceup'),
     path('serviceList/',ServiceListView.as_view(),name='servicelist'),
     path('Serviceupdate/<int:pk>/',ServicecenterUpdate.as_view(),name='serviceupdate'),
-    path('Servicedelete/<int:pk>/',ServicecenterDelete.as_view(),name='serviceupdate'),
+    path('Servicedelete/<int:pk>/',ServicecenterDelete.as_view(),name='servicedelete'),
 
     path('product/<int:service_centre_id>',CreateProduct.as_view(),name='product'),
     path('productlist/<int:service_centre_id>',ListProductView.as_view(),name='productlist'),
@@ -61,7 +61,7 @@ urlpatterns = [
     path("service/payment/<int:service_id>/",ServicePaymentView.as_view(),name="service_payment"),
     path('buy-product/<int:product_id>/', BuyProductView.as_view(), name='buy_product'),
     path('razorpay-checkout/<int:order_id>/', razorpay_checkout, name='razorpay_checkout'),
-    path('razorpay-verify/<int:order_id>/', razorpay_verify, name='razorpay_verify'),
+    path('razorpay-verify/<int:order_id>/',razorpay_verify,name='razorpay_verify'),
     path('payment-failed/',payment_failed, name='payment_failed'),
 
     path('order-success/<int:order_id>/', order_success, name='order_success'),
@@ -72,20 +72,13 @@ urlpatterns = [
     path('send-order-otp/<int:order_id>/',send_order_otp,name='send_order_otp'),
     path('confirm-order-otp/<int:order_id>/',confirm_order_otp,name='confirm_order_otp'),
 
-    path('chargingStation/',ChargingStationView.as_view(),name='add-station'),
-    path('liststation/',ChargingListView.as_view(),name='slot-list'),
-    path("stations/<int:station_id>/",SloteCreationView.as_view(),name="slot-create"),
-    path("stationlist/<int:station_id>/",SlotListView.as_view(),name="slot-list"),
-    path("stations/<int:station_id>/slots/<int:pk>/update/",SlotUpdateView.as_view(),name="slot-update"),
-    path("stations/<int:station_id>/slots/<int:pk>/delete/",SlotDeleteView.as_view(),name="slot-delete"),
-
-    path('user_station_list/',ListStations.as_view(),name='u_station_li'),
-    path('station/<int:pk>/slots/',StationSlotsView.as_view(), name='station_slots'),
-    path('slot/book/<int:slot_id>/', book_slot, name='book_slot'),
-    path('slot/cancel/<int:slot_id>/',cancel_slot, name='cancel_slot'),
-    path('payment/<int:slot_id>/',payment, name='payment'),
+    path('add-station/', ChargingStationView.as_view(), name='add-station'),
+    path('stations/', ChargingStationListView.as_view(), name='station-list'),
 
 
-
+    path('book/<int:station_id>/',CreateBookingView.as_view(), name='create_booking'),
+    path('my-bookings/',MyBookingsView.as_view(), name='my_bookings'),
+    path('cancel-booking/<int:booking_id>/',cancel_booking, name='cancel_booking'),
+    path('check-availability/',check_availability, name='check_availability'),
 ]
 urlpatterns += static(settings.MEDIA_URL,document_root=settings.MEDIA_ROOT)

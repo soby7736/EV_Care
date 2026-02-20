@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Charging Stations{% endblock %}
+
+{% block content %}
+<h2 class="mb-4">Available Charging Stations</h2>
+
+<div class="row">
+    {% for station in stations %}
+    <div class="col-md-6 mb-4">
+        <div class="card shadow-sm">
+            <img src="{{ station.image.url }}" class="card-img-top" alt="{{ station.name }}">
+            <div class="card-body">
+                <h5 class="card-title">{{ station.name }}</h5>
+                <p><strong>Address:</strong> {{ station.address }}</p>
+                <p><strong>Working Hours:</strong> {{ station.working_hours }}</p>
+                <p><strong>Capacity:</strong> {{ station.capacity }}</p>
+                <p><strong>Rate:</strong> ₹{{ station.rate_per_slot }}</p>
+                <p><strong>Connectors:</strong>
+                    {% for connector in station.connectors.all %}
+                        {{ connector }}{% if not forloop.last %}, {% endif %}
+                    {% empty %}
+                        No connectors
+                    {% endfor %}
+                </p>
+                <p><strong>Location:</strong>
+                    <a href="{{ station.location }}" target="_blank">View on Map</a>
+                </p>
+                <!-- Fixed: Changed from 'station_list' to 'station-list' -->
+                <a href="{% url 'create_booking' station.id %}" class="btn btn-primary w-100 mt-2">
+                    Book Slot
+                </a>
+            </div>
+        </div>
+    </div>
+    {% empty %}
+    <p>No charging stations available.</p>
+    {% endfor %}
+</div>
+{% endblock %}
